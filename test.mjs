@@ -7,7 +7,7 @@ test('Quota failure preserves previous archive',()=>{const s=store('["old"]',tru
 test('Malformed archive can be exported unchanged',()=>{const s=store('{broken');assert.throws(()=>a.archiveWrite(s,'new'));assert.equal(a.archiveRecovery(s),'{broken')});
 test('Full archive not overwritten',()=>{const raw=JSON.stringify(Array.from({length:10},(_,i)=>String(i))),s=store(raw);assert.throws(()=>a.archiveWrite(s,'new'),/limit/);assert.equal(s.getItem(),raw)});
 test('Missing archive recovery rejected',()=>assert.throws(()=>a.archiveRecovery(store()),/No local archive/));
-test('Storage read failure propagated',()=>{assert.throws(()=>a.archiveRecovery({getItem(){throw Error('denied')}}),/denied/)});
+test('Storage read failure propagated',()=>assert.throws(()=>a.archiveRecovery({getItem(){throw Error('denied')}}),/denied/));
 test('Keyboard focus targets added and removed checklist entries and next page (static)',()=>{assert.match(js,/children\[first\]\?\.focus/);assert.match(js,/lastElementChild\?\.querySelector\('input'\)\?\.focus/);assert.match(js,/children\[Math.min\(i,state.checks.length-1\)\]/)});
 test('Print removes stale report and listener on cleanup (static)',()=>{assert.match(js,/querySelectorAll\('\.print-report'\)/);assert.match(js,/removeEventListener\('afterprint',cleanup\)/)});
 test('Offline CSP and capability notice (static)',()=>{assert.match(html,/connect-src 'none'/);assert.match(js,/Browser capability limited/)});
