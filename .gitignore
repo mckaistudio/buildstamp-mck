@@ -1,0 +1,7 @@
+# Keep local QA evidence private
+*.json
+*.zip
+backup/
+reports/
+*.log
+.env*
