@@ -16,6 +16,12 @@ BuildStamp MCK is a single-file HTML utility developed by MCK AI Studio. It comp
 4. For real testing, scan before QA, record manual outcomes, and scan the same folder after QA.
 5. Compare later folders or saved reports, filter changed paths, and print manual evidence as needed.
 
+### What the demo proves
+
+The before and after snapshots match. The later sample changes only `popup.js` while the version stays the same. The example Pass, Fail and Not run labels are synthetic. A matching fingerprint alone cannot tell you whether a popup works.
+
+With Node.js 22+ in a trusted checkout, run `node check-demo.mjs`. It runs the embedded core checks, saves and reopens a report in memory and verifies the changed path and manual labels. Browser file selection and printing still need a human check.
+
 ## Features
 
 - SHA-256 per file and deterministic folder fingerprint; relative paths.
@@ -37,3 +43,4 @@ Open the HTML to use the built-in synthetic self-checks. With an existing Node.j
 ## Licensing
 
 Released under the MIT License; see [LICENSE](LICENSE). The third-party projects consulted during research served as design references only; the implementation is original.
+
