@@ -1,0 +1,14 @@
+import fs from 'node:fs';import vm from 'node:vm';import assert from 'node:assert/strict';
+const html=fs.readFileSync('BuildStamp_MCK.html','utf8'),js=html.match(/<script>([\s\S]*?)<\/script>/)[1];new vm.Script(js);let pass=0;const test=(name,f)=>{f();pass++;console.log('PASS '+name)};
+const a=vm.runInNewContext(js.slice(js.indexOf('const HISTORY='),js.indexOf('function drawHistory()'))+'\n({archiveWrite,archiveRecovery,readHistory})');
+const store=(initial=null,fail=false)=>{let value=initial;return {getItem:()=>value,setItem:(k,v)=>{if(fail)throw Error('quota');value=v}}};
+test('Archive append and duplicate protection',()=>{const s=store();assert.equal(a.archiveWrite(s,'report'),true);assert.equal(a.archiveWrite(s,'report'),false);assert.equal(s.getItem(),'["report"]')});
+test('Quota failure preserves previous archive',()=>{const s=store('["old"]',true);assert.throws(()=>a.archiveWrite(s,'new'),/Save the JSON/);assert.equal(s.getItem(),'["old"]')});
+test('Malformed archive can be exported unchanged',()=>{const s=store('{broken');assert.throws(()=>a.archiveWrite(s,'new'));assert.equal(a.archiveRecovery(s),'{broken')});
+test('Full archive not overwritten',()=>{const raw=JSON.stringify(Array.from({length:10},(_,i)=>String(i))),s=store(raw);assert.throws(()=>a.archiveWrite(s,'new'),/limit/);assert.equal(s.getItem(),raw)});
+test('Missing archive recovery rejected',()=>assert.throws(()=>a.archiveRecovery(store()),/No local archive/));
+test('Storage read failure propagated',()=>{assert.throws(()=>a.archiveRecovery({getItem(){throw Error('denied')}}),/denied/)});
+test('Keyboard focus targets added and removed checklist entries and next page (static)',()=>{assert.match(js,/children\[first\]\?\.focus/);assert.match(js,/lastElementChild\?\.querySelector\('input'\)\?\.focus/);assert.match(js,/children\[Math.min\(i,state.checks.length-1\)\]/)});
+test('Print removes stale report and listener on cleanup (static)',()=>{assert.match(js,/querySelectorAll\('\.print-report'\)/);assert.match(js,/removeEventListener\('afterprint',cleanup\)/)});
+test('Offline CSP and capability notice (static)',()=>{assert.match(html,/connect-src 'none'/);assert.match(js,/Browser capability limited/)});
+console.log(`${pass}/9 PASS; 6 behavioral storage tests, 3 static checks; no live browser.`);
