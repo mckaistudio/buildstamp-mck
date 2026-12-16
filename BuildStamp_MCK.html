@@ -20,7 +20,7 @@
 <section class="panel"><div class="row between"><div><div class="eyebrow">04 / Later verification</div><h2>Compare a saved build</h2></div><button id="compare" disabled>Choose folder &amp; compare</button></div><p class="muted mt">The after-QA snapshot is the reference. If the before and after snapshots differed, the manual QA record is flagged as changed during QA.</p><div class="mt" aria-live="polite"><h2 id="result" class="result-heading">Unable to verify</h2><p id="resultNote" class="muted mt">Complete a QA session or open a report, then select a folder.</p></div><div class="stats mt" id="diffStats"></div><div class="row mt"><label>Search changed paths<input id="query" type="search" placeholder="popup.js"></label><label>Change type<select id="filter"><option value="all">All</option><option>added</option><option>removed</option><option>modified</option></select></label></div><ul class="diff" id="diffList" aria-label="Changed paths"></ul><details id="duringDetails" hidden><summary>Files changed during manual QA</summary><ul class="diff" id="duringList"></ul></details><p class="notice warn mt" id="limits">A match confirms only the observed folder files. It does not confirm Chrome's loaded runtime, test success, authorship or edits made and reverted between observations. Reports are unsigned and editable.</p></section>
 <section class="panel"><div class="eyebrow">05 / Private report archive</div><h2>History and multiple build comparison</h2><p class="muted">Explicitly save reports in this browser, or import several JSON reports to compare against the active reference. Browser storage may be unavailable or cleared; keep JSON backups.</p><div class="row mt"><button id="archive">Keep report locally</button><button id="recover" class="secondary">Export raw archive backup</button><button id="batch" class="secondary">Compare JSON reports</button><button id="print" class="secondary">Print QA report</button><input id="batchFiles" type="file" accept=".json" multiple hidden></div><div id="history" class="mt"></div><div id="batchResults" class="mt" aria-live="polite"></div></section><section class="panel"><div class="row between"><div><div class="eyebrow">Local diagnostics</div><h2>Prototype self-checks</h2></div><button class="secondary" id="selftest">Run self-checks</button></div><p class="muted mt">Synthetic checks exercise the same hashing, comparison and JSON validation code. They do not run your extension.</p><pre id="testlog" class="testlog" hidden></pre><details><summary>Privacy, compatibility and scan limits</summary><p class="muted mt">Use desktop Chrome or Edge with the native directory picker enabled on local files. The app refuses a full-folder match if directory access, enumeration, reading or validation fails. Files are read in chunks of at most 1 MiB; files over 2 GiB, manifests over 1 MiB and folders over 50,000 entries are rejected. Older releases cannot import reports containing files over 128 MiB. Reports larger than 32 MiB are rejected. Browser or OS restrictions may prevent access to some folders; this is not a forensic disk scanner. Use a stable build folder, not a folder being written to. Keep reports outside your build folder. Report data includes relative paths, hashes, sizes and your notes; never enter credentials. No network requests, analytics, external assets, Git integration or automatic extension reload are included.</p></details></section>
 <p class="footer">BuildStamp MCK · MCK AI Studio · Private prototype · No hosting or telemetry</p>
-</main>
+<section class="panel"><h2>Security and comparison insights</h2><p class="muted">Local advisory checks only. Filename warnings are not proof of secrets; identical hashes are not a malware verdict.</p><div id="advancedResults" aria-live="polite"></div></section></main>
 <script>
 'use strict';
 /* Original implementation for BuildStamp MCK. No third-party source copied. */
@@ -153,7 +153,32 @@ function drawQAStats(){stats('qaStats',['Manual Pass','Manual Fail','Not run'],[
 function matchingPaths(d,type='all',query=''){const q=query.toLowerCase();return ['added','removed','modified'].filter(k=>type==='all'||type===k).flatMap(k=>(d?.[k]||[]).filter(p=>p.toLowerCase().includes(q)).map(p=>[k,p]));}
 function listDiff(id,d){const dest=$(id);dest.replaceChildren();if(!d)return;const rows=matchingPaths(d,id==='diffList'?$('filter').value:'all',id==='diffList'?$('query').value:'');let shown=0;function more(){const end=Math.min(shown+200,rows.length);for(;shown<end;shown++){const [k,p]=rows[shown],li=el('li');li.tabIndex=-1;li.append(el('span',k,'pill '+k),el('span',p));dest.append(li);}if(shown<rows.length){const li=el('li'),btn=el('button','Show next '+Math.min(200,rows.length-shown)+' of '+(rows.length-shown),'secondary');btn.onclick=()=>{const first=shown;li.remove();more();dest.children[first]?.focus();};li.append(btn);dest.append(li);}}more();if(!rows.length)dest.append(el('li','No matching changed paths.'));}
 function snapshot(label,s){const d=el('div',undefined,'snapshot');d.append(el('h3',label));if(!s){d.append(el('p','Not captured','muted'));return d;}d.append(el('strong','Version '+s.manifest.version),el('p',s.manifest.name,'muted filelabel'),el('p',s.fileCount+' files · '+s.totalBytes.toLocaleString()+' bytes','muted small'),el('p',s.capturedAt,'muted small'),el('p',s.fingerprint,'hash'));return d;}
+function advancedSummary(snapshot,reference,checks,comparison,kind){
+ const files=snapshot?.files||[], old=new Map((reference?.files||[]).map(f=>[f.path,f]));
+ const groups=new Map(), sensitive=[], changes=[];
+ for(const f of files){
+ const key=f.size+':'+f.sha256; if(!groups.has(key))groups.set(key,[]);groups.get(key).push(f.path);
+ const n=f.path.split('/').pop().toLowerCase();
+ if((/^\.env(?:\.|$)/.test(n)&&!/\.(example|sample|template)$/.test(n))||/\.(pem|p12|pfx|key)$/.test(n)||/^(id_rsa|id_ed25519|credentials\.json)$/.test(n)||f.path.split('/').includes('.git'))sensitive.push(f.path);
+ if(old.has(f.path)&&old.get(f.path).sha256!==f.sha256)changes.push({path:f.path,delta:f.size-old.get(f.path).size});
+ }
+ const duplicates=[...groups.values()].filter(g=>g.length>1);
+ const failed=checks.filter(c=>c.status==='Fail').length,pending=checks.filter(c=>c.status==='Not run').length;
+ return {sensitive,duplicates,changes,failed,pending,ready:kind==='manual'&&!!snapshot&&!!reference&&checks.length>0&&!failed&&!pending&&comparison?.status==='Files match'};
+}
+function drawAdvanced(){
+ const dest=$('advancedResults');dest.replaceChildren();
+ const s=state.current||state.after||state.before, ref=state.current?state.after:state.before;
+ if(!s){dest.append(el('p','Capture or open a snapshot to see advisory findings.'));return;}
+ const a=advancedSummary(s,ref,state.checks,state.current?state.later:state.during,state.kind);
+ dest.append(el('p','QA readiness: '+(a.ready?'Recorded checks pass and files match':'Not established')+' | Failed: '+a.failed+' | Not run: '+a.pending));
+ for(const [label,items] of [['Potential sensitive filenames',a.sensitive],['Identical file groups',a.duplicates.map(g=>g.join(' | '))],['Modified file size changes',a.changes.map(c=>c.path+' ('+c.delta+' bytes)')]]){
+ dest.append(el('h3',label+' ('+items.length+')'));for(const item of items.slice(0,50))dest.append(el('p',item,'small'));if(items.length>50)dest.append(el('p','Preview limited to 50 findings.'));
+ }
+}
+
 function draw(){
+  drawAdvanced();
   $('sessionTitle').textContent=state.kind==='demo'?'Synthetic demo session':state.after?'Completed / reopened QA report':state.before?'Manual QA in progress':'New private session';
   $('qaHint').textContent=state.kind==='demo'?'Synthetic example results only. No extension tests were executed.':state.after?'Manual results are locked to this session. A file match does not change them.':state.before?'Enter the results you personally observed. Then scan after QA.':'Start a before scan to edit the checklist. These results are human-entered.';
   for(const id of ['demo','reset','open','selftest'])$(id).disabled=busy;
