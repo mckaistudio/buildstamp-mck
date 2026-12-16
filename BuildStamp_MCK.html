@@ -20,7 +20,7 @@
 <section class="panel"><div class="row between"><div><div class="eyebrow">04 / Later verification</div><h2>Compare a saved build</h2></div><button id="compare" disabled>Choose folder &amp; compare</button></div><p class="muted mt">The after-QA snapshot is the reference. If the before and after snapshots differed, the manual QA record is flagged as changed during QA.</p><div class="mt" aria-live="polite"><h2 id="result" class="result-heading">Unable to verify</h2><p id="resultNote" class="muted mt">Complete a QA session or open a report, then select a folder.</p></div><div class="stats mt" id="diffStats"></div><div class="row mt"><label>Search changed paths<input id="query" type="search" placeholder="popup.js"></label><label>Change type<select id="filter"><option value="all">All</option><option>added</option><option>removed</option><option>modified</option></select></label></div><ul class="diff" id="diffList" aria-label="Changed paths"></ul><details id="duringDetails" hidden><summary>Files changed during manual QA</summary><ul class="diff" id="duringList"></ul></details><p class="notice warn mt" id="limits">A match confirms only the observed folder files. It does not confirm Chrome's loaded runtime, test success, authorship or edits made and reverted between observations. Reports are unsigned and editable.</p></section>
 <section class="panel"><div class="eyebrow">05 / Private report archive</div><h2>History and multiple build comparison</h2><p class="muted">Explicitly save reports in this browser, or import several JSON reports to compare against the active reference. Browser storage may be unavailable or cleared; keep JSON backups.</p><div class="row mt"><button id="archive">Keep report locally</button><button id="recover" class="secondary">Export raw archive backup</button><button id="batch" class="secondary">Compare JSON reports</button><button id="print" class="secondary">Print QA report</button><input id="batchFiles" type="file" accept=".json" multiple hidden></div><div id="history" class="mt"></div><div id="batchResults" class="mt" aria-live="polite"></div></section><section class="panel"><div class="row between"><div><div class="eyebrow">Local diagnostics</div><h2>Prototype self-checks</h2></div><button class="secondary" id="selftest">Run self-checks</button></div><p class="muted mt">Synthetic checks exercise the same hashing, comparison and JSON validation code. They do not run your extension.</p><pre id="testlog" class="testlog" hidden></pre><details><summary>Privacy, compatibility and scan limits</summary><p class="muted mt">Use desktop Chrome or Edge with the native directory picker enabled on local files. The app refuses a full-folder match if directory access, enumeration, reading or validation fails. Files are read in chunks of at most 1 MiB; files over 2 GiB, manifests over 1 MiB and folders over 50,000 entries are rejected. Older releases cannot import reports containing files over 128 MiB. Reports larger than 32 MiB are rejected. Browser or OS restrictions may prevent access to some folders; this is not a forensic disk scanner. Use a stable build folder, not a folder being written to. Keep reports outside your build folder. Report data includes relative paths, hashes, sizes and your notes; never enter credentials. No network requests, analytics, external assets, Git integration or automatic extension reload are included.</p></details></section>
 <p class="footer">BuildStamp MCK · MCK AI Studio · Private prototype · No hosting or telemetry</p>
-<section class="panel"><h2>Security and comparison insights</h2><p class="muted">Local advisory checks only. Filename warnings are not proof of secrets; identical hashes are not a malware verdict.</p><div id="advancedResults" aria-live="polite"></div></section></main>
+<section class="panel"><h2>Security and comparison insights</h2><p class="muted">Local advisory checks only. Filename warnings are not proof of secrets; identical hashes are not a malware verdict.</p><div id="advancedResults" aria-live="polite"></div></section><section class="panel"><h2>Professional reports and templates</h2><p class="muted">Redacted summary excludes paths, names, notes and hashes. CSV includes filenames; share carefully.</p><div class="row"><button id="safeSummaryExport">Export redacted JSON</button><button id="csvExport">Export changes CSV</button><label>QA template <select id="qaTemplate"><option value="">Choose template</option><option value="extension">Extension QA</option><option value="accessibility">Accessibility QA</option></select></label></div><p id="metadataReview"></p></section></main>
 <script>
 'use strict';
 /* Original implementation for BuildStamp MCK. No third-party source copied. */
@@ -233,7 +233,41 @@ function drawAdvanced(){
  }
 }
 
+function safeSummary(s,checks,comparison){
+ return {format:'buildstamp-mck-redacted-summary',fileCount:s.fileCount,totalBytes:s.totalBytes,comparison:comparison?.status||'Unable to verify',counts:Object.fromEntries(['Pass','Fail','Not run'].map(k=>[k,checks.filter(c=>c.status===k).length]))};
+}
+function csvCell(v){let s=String(v??'');if(/^[\s\u0000-\u001f]*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}
+function comparisonCSV(a,b){
+ const old=new Map(a.files.map(f=>[f.path,f])),next=new Map(b.files.map(f=>[f.path,f]));
+ const rows=[['Path','Change','Before bytes','After bytes']];
+ for(const p of [...new Set([...old.keys(),...next.keys()])].sort()){
+ const x=old.get(p),y=next.get(p);if(x&&y&&x.sha256===y.sha256&&x.size===y.size)continue;
+ rows.push([p,!x?'Added':!y?'Removed':'Modified',x?.size??'',y?.size??'']);
+ }return rows.map(r=>r.map(csvCell).join(',')).join('\r\n');
+}
+function downloadReport(name,body,type){
+ const url=URL.createObjectURL(new Blob([body],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+const qaTemplates={extension:['Popup opens','Options persist','Keyboard navigation','Permission prompts','Offline behavior','Service worker recovery'],accessibility:['Keyboard navigation','Visible focus','Readable contrast','Screen reader labels','Zoom and narrow layout']};
+function addTemplate(key){
+ if(!isEditable()||!qaTemplates[key])return;
+ const names=new Set(state.checks.map(c=>c.name));
+ for(const name of qaTemplates[key])if(!names.has(name)&&state.checks.length<1000)state.checks.push({name,status:'Not run',notes:''});
+ draw();
+}
+function drawReportTools(){
+ const s=state.current||state.after;const ref=state.current?state.after:state.before;
+ $('safeSummaryExport').disabled=busy||!s;
+ $('csvExport').disabled=busy||!s||!ref;
+ $('qaTemplate').disabled=busy||!isEditable();
+ $('metadataReview').textContent=s&&ref?'Version: '+ref.manifest.version+' to '+s.manifest.version+' | Manifest version: '+ref.manifest.manifestVersion+' to '+s.manifest.manifestVersion+' | Files: '+ref.fileCount+' to '+s.fileCount+' | Bytes: '+ref.totalBytes+' to '+s.totalBytes:'Capture two snapshots to compare recorded metadata.';
+}
+$('safeSummaryExport').onclick=()=>{const s=state.current||state.after;if(s)downloadReport('BuildStamp-summary.json',JSON.stringify(safeSummary(s,state.checks,state.current?state.later:state.during),null,2),'application/json');};
+$('csvExport').onclick=()=>{const s=state.current||state.after,ref=state.current?state.after:state.before;if(s&&ref)downloadReport('BuildStamp-changes.csv',comparisonCSV(ref,s),'text/csv;charset=utf-8');};
+$('qaTemplate').onchange=()=>{addTemplate($('qaTemplate').value);$('qaTemplate').value='';};
+
 function draw(){
+ drawReportTools();
   drawAdvanced();
   $('sessionTitle').textContent=state.kind==='demo'?'Synthetic demo session':state.after?'Completed / reopened QA report':state.before?'Manual QA in progress':'New private session';
   $('qaHint').textContent=state.kind==='demo'?'Synthetic example results only. No extension tests were executed.':state.after?'Manual results are locked to this session. A file match does not change them.':state.before?'Enter the results you personally observed. Then scan after QA.':'Start a before scan to edit the checklist. These results are human-entered.';
