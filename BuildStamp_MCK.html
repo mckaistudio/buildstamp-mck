@@ -153,6 +153,62 @@ function drawQAStats(){stats('qaStats',['Manual Pass','Manual Fail','Not run'],[
 function matchingPaths(d,type='all',query=''){const q=query.toLowerCase();return ['added','removed','modified'].filter(k=>type==='all'||type===k).flatMap(k=>(d?.[k]||[]).filter(p=>p.toLowerCase().includes(q)).map(p=>[k,p]));}
 function listDiff(id,d){const dest=$(id);dest.replaceChildren();if(!d)return;const rows=matchingPaths(d,id==='diffList'?$('filter').value:'all',id==='diffList'?$('query').value:'');let shown=0;function more(){const end=Math.min(shown+200,rows.length);for(;shown<end;shown++){const [k,p]=rows[shown],li=el('li');li.tabIndex=-1;li.append(el('span',k,'pill '+k),el('span',p));dest.append(li);}if(shown<rows.length){const li=el('li'),btn=el('button','Show next '+Math.min(200,rows.length-shown)+' of '+(rows.length-shown),'secondary');btn.onclick=()=>{const first=shown;li.remove();more();dest.children[first]?.focus();};li.append(btn);dest.append(li);}}more();if(!rows.length)dest.append(el('li','No matching changed paths.'));}
 function snapshot(label,s){const d=el('div',undefined,'snapshot');d.append(el('h3',label));if(!s){d.append(el('p','Not captured','muted'));return d;}d.append(el('strong','Version '+s.manifest.version),el('p',s.manifest.name,'muted filelabel'),el('p',s.fileCount+' files · '+s.totalBytes.toLocaleString()+' bytes','muted small'),el('p',s.capturedAt,'muted small'),el('p',s.fingerprint,'hash'));return d;}
+function permissionAudit(m){
+ const arr=k=>Array.isArray(m?.[k])?m[k].filter(x=>typeof x==='string'):[];
+ const permissions=[...new Set([...arr('permissions'),...arr('optional_permissions')])].sort();
+ const hosts=[...new Set([...arr('host_permissions'),...arr('optional_host_permissions'),...permissions.filter(x=>x.includes('://')||x==='<all_urls>'),...(Array.isArray(m?.content_scripts)?m.content_scripts.flatMap(c=>Array.isArray(c?.matches)?c.matches.filter(x=>typeof x==='string'):[]):[])])].sort();
+ return {permissions,hosts,broad:hosts.filter(x=>x==='<all_urls>'||/^(?:https?|\*):\/\/\*\//.test(x)),sensitive:permissions.filter(x=>['debugger','nativeMessaging','cookies','webRequest','management','history','tabs','clipboardRead'].includes(x))};
+}
+function possibleRenames(before,after){
+ const a=new Map(before.map(f=>[f.path,f])),b=new Map(after.map(f=>[f.path,f])),groups=new Map();
+ for(const f of before)if(!b.has(f.path)){const k=f.size+':'+f.sha256;if(!groups.has(k))groups.set(k,{from:[],to:[]});groups.get(k).from.push(f.path);}
+ for(const f of after)if(!a.has(f.path)){const g=groups.get(f.size+':'+f.sha256);if(g)g.to.push(f.path);}
+ return [...groups.values()].filter(g=>g.from.length===1&&g.to.length===1);
+}
+function secretKinds(s){
+ const out=[];
+ if(/-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/.test(s))out.push('Private key marker');
+ if(/\bgh[pousr]_[A-Za-z0-9]{30,}\b/.test(s))out.push('Possible GitHub token');
+ if(/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/.test(s))out.push('Possible AWS access key ID');
+ return out;
+}
+async function inspectSecurity(root,snapshot,guard){
+ const result={fingerprint:snapshot.fingerprint,manifest:null,findings:[],skipped:0};
+ let budget=8*1024*1024;
+ for(const entry of snapshot.files){
+ guard();
+ if(entry.path!=='manifest.json'&&!/\.(?:js|mjs|cjs|json|txt|env|html|css|yaml|yml|pem|key)$/i.test(entry.path)&&!/(^|\/)\.env(?:\.|$)/.test(entry.path)){result.skipped++;continue;}
+ if(entry.size>1024*1024||entry.size>budget){result.skipped++;continue;}
+ try{
+ let dir=root;const parts=entry.path.split('/');const name=parts.pop();
+ for(const part of parts)dir=await dir.getDirectoryHandle(part);
+ const file=await (await dir.getFileHandle(name)).getFile();
+ if(file.size!==entry.size){result.skipped++;continue;}
+ const bytes=await file.arrayBuffer();budget-=bytes.byteLength;
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+ if(hash!==entry.sha256){result.skipped++;continue;}
+ const content=new TextDecoder().decode(bytes);
+ if(entry.path==='manifest.json')result.manifest=permissionAudit(JSON.parse(content));
+ const kinds=secretKinds(content);if(kinds.length)result.findings.push({path:entry.path,kinds});
+ }catch{result.skipped++;}
+ }
+ guard();return result;
+}
+let securityEvidence=new Map();
+function drawSecurity(dest,s,ref){
+ const evidence=securityEvidence.get(s.fingerprint);
+ dest.append(el('h3','Manifest and secret review'));
+ if(evidence){
+ const m=evidence.manifest;
+ dest.append(el('p',m?'Permissions: '+m.permissions.join(', ')+' | Broad access: '+(m.broad.join(', ')||'None detected')+' | Sensitive permissions: '+(m.sensitive.join(', ')||'None detected'):'Manifest audit unavailable'));
+ const previous=ref&&securityEvidence.get(ref.fingerprint)?.manifest;
+ if(previous&&m)dest.append(el('p','Added permissions or hosts: '+([...new Set([...m.permissions,...m.hosts])].filter(x=>!previous.permissions.includes(x)&&!previous.hosts.includes(x)).join(', ')||'None')));
+ dest.append(el('p','Possible secret findings: '+evidence.findings.length+' | Files skipped: '+evidence.skipped+' (bounded scan, not exhaustive)'));
+ for(const f of evidence.findings.slice(0,50))dest.append(el('p',f.path+' : '+f.kinds.join(', '),'small'));
+ }else dest.append(el('p','No local content audit for this snapshot. Imported reports do not contain secret evidence.'));
+ if(ref){const pairs=possibleRenames(ref.files,s.files);dest.append(el('h3','Possible renames ('+pairs.length+')'));for(const p of pairs.slice(0,50))dest.append(el('p',p.from[0]+' to '+p.to[0],'small'));}
+}
+
 function advancedSummary(snapshot,reference,checks,comparison,kind){
  const files=snapshot?.files||[], old=new Map((reference?.files||[]).map(f=>[f.path,f]));
  const groups=new Map(), sensitive=[], changes=[];
@@ -170,7 +226,7 @@ function drawAdvanced(){
  const dest=$('advancedResults');dest.replaceChildren();
  const s=state.current||state.after||state.before, ref=state.current?state.after:state.before;
  if(!s){dest.append(el('p','Capture or open a snapshot to see advisory findings.'));return;}
- const a=advancedSummary(s,ref,state.checks,state.current?state.later:state.during,state.kind);
+ drawSecurity(dest,s,ref); const a=advancedSummary(s,ref,state.checks,state.current?state.later:state.during,state.kind);
  dest.append(el('p','QA readiness: '+(a.ready?'Recorded checks pass and files match':'Not established')+' | Failed: '+a.failed+' | Not run: '+a.pending));
  for(const [label,items] of [['Potential sensitive filenames',a.sensitive],['Identical file groups',a.duplicates.map(g=>g.join(' | '))],['Modified file size changes',a.changes.map(c=>c.path+' ('+c.delta+' bytes)')]]){
  dest.append(el('h3',label+' ('+items.length+')'));for(const item of items.slice(0,50))dest.append(el('p',item,'small'));if(items.length>50)dest.append(el('p','Preview limited to 50 findings.'));
@@ -189,12 +245,12 @@ function draw(){
   const d=state.later;const result=$('result');result.textContent=d?.status||'Unable to verify';result.className='result-heading '+(d?.status==='Files match'?'good':d?.status==='Files changed'?'bad':'warn');$('resultNote').textContent=d?.status==='Files changed'?'The selected files differ from the after-QA reference. Previous manual results may be stale.':d?.status==='Files match'?'Observed file bytes and relative paths match the after-QA reference. Manual results are not re-tested.':d?.reason||'Complete a QA session or open a report, then select a folder.';
   stats('diffStats',['Added','Removed','Modified'],['added','removed','modified'].map(k=>d&&d.status!=='Unable to verify'?d[k].length:'—'));listDiff('diffList',d);
 }
-function resetState(){$('batchResults').replaceChildren();$('query').value='';$('filter').value='all';state={before:null,after:null,current:null,checks:freshChecks(),kind:'manual',report:null,root:null,during:null,later:null};}
+function resetState(){securityEvidence.clear();$('batchResults').replaceChildren();$('query').value='';$('filter').value='all';state={before:null,after:null,current:null,checks:freshChecks(),kind:'manual',report:null,root:null,during:null,later:null};}
 function confirmReplace(){return !state.before||window.confirm('Replace the current in-memory session? Save its JSON report first if needed.');}
 async function work(fn){if(busy)return;busy=true;cancelled=false;clearError();draw();try{await fn();}catch(e){error(e);}finally{busy=false;$('progress').hidden=true;draw();}}
 async function pick(){if(typeof window.showDirectoryPicker!=='function')throw Error('Full-folder verification requires the native directory picker in desktop Chrome or Edge. No partial file-picker result is accepted.');return window.showDirectoryPicker({mode:'read'});}
 function guard(){if(cancelled)throw Error('Scan cancelled; no complete snapshot accepted.');}
-async function scanFolder(root){scanning=true;lastAnnouncement=0;status('Enumerating folder…');$('progress').hidden=false;$('progress').removeAttribute('value');$('cancel').hidden=false;try{const snap=await Core.scan(root,progress,guard);guard();return snap;}finally{scanning=false;$('cancel').hidden=true;}}
+async function scanFolder(root){scanning=true;lastAnnouncement=0;status('Enumerating folder…');$('progress').hidden=false;$('progress').removeAttribute('value');$('cancel').hidden=false;try{const snap=await Core.scan(root,progress,guard);guard();const evidence=await inspectSecurity(root,snap,guard); if(securityEvidence.size>=3)securityEvidence.delete(securityEvidence.keys().next().value);securityEvidence.set(snap.fingerprint,evidence);return snap;}finally{scanning=false;$('cancel').hidden=true;}}
 $('cancel').onclick=()=>{if(scanning){cancelled=true;status('Cancelling after current chunk or file operation…');}};
 let lastAnnouncement=0;function progress(done,total,path){$('progress').hidden=false;$('progress').max=total;$('progress').value=done;const now=Date.now();if(done===total||now-lastAnnouncement>=250){lastAnnouncement=now;status('Hashing '+done+' of '+total+' · '+path);}}
 function unknown(reason){return {status:'Unable to verify',reason,added:[],removed:[],modified:[]};}
