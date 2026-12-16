@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+const h=fs.readFileSync('BuildStamp_MCK.html','utf8');
+const c=vm.createContext({});
+vm.runInContext(h.slice(h.indexOf('function safeSummary('),h.indexOf('function downloadReport(')),c);
+const a={fileCount:1,totalBytes:2,files:[{path:'private.js',size:2,sha256:'secret'}]};
+const b={files:[{path:'=formula',size:3,sha256:'x'}]};
+const s=c.safeSummary(a,[{name:'private',notes:'secret',status:'Pass'}],{status:'Files match'});
+assert.equal(s.counts.Pass,1);
+assert.ok(!JSON.stringify(s).includes('secret'));
+assert.ok(!JSON.stringify(s).includes('private'));
+assert.equal(c.csvCell('=1+1'),"\"'=1+1\"");
+assert.equal(c.csvCell('a"b'),'"a""b"');
+assert.ok(c.comparisonCSV(a,b).includes('Removed'));
+assert.ok(c.comparisonCSV(a,b).includes('Added'));
+assert.ok(h.includes('drawReportTools();'));
+console.log('8/8 reporting checks PASS');
