@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {auditPaths,readiness} from './release-audit.mjs';
+assert.equal(auditPaths(['.env','a/.env.local','a/.env.example','a/key.pem','.git/config','popup.js']).length,4);
+assert.equal(auditPaths(['.env','.env']).length,1);
+assert.throws(()=>auditPaths([null]));
+assert.equal(readiness([{status:'Fail'}],{status:'Files match'}).ready,false);
+assert.equal(readiness([{status:'Not run'}],{status:'Files match'}).ready,false);
+assert.equal(readiness([{status:'Pass'}],{status:'Files changed'}).ready,false);
+assert.equal(readiness([{status:'Pass'}],{status:'Files match'}).ready,true);
+assert.throws(()=>readiness([],{}));
+console.log('8/8 advisory audit assertions PASS');
