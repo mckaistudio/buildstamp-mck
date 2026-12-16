@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 const html=fs.readFileSync('BuildStamp_MCK.html','utf8');
-const code=html.slice(html.indexOf('function advancedSummary('),html.indexOf('function draw(){'));
+const code=html.slice(html.indexOf('function advancedSummary('),html.indexOf('function safeSummary('));
 const ctx=vm.createContext({});vm.runInContext(code,ctx);
 const f=(path,size,sha256)=>({path,size,sha256});
 const a={files:[f('popup.js',1,'a')]},b={files:[f('popup.js',2,'b'),f('copy.js',2,'b'),f('.env',1,'c'),f('.env.example',1,'d')]};
